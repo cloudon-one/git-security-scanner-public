@@ -1,101 +1,71 @@
-name: Stage v3.0.0 draft
+name: Complete v3.0.0 image promotion
 on:
   workflow_dispatch:
-  workflow_call:
-env:
-  CANDIDATE: 67251dd8c8afc2cbd06bf3895afbb1a686b8ffa3
 permissions:
   contents: read
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ env.CANDIDATE }}
-          persist-credentials: false
-          fetch-depth: 0
-      - run: make test
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.5'
-          cache: false
-      - name: Build patched tools and container
-        run: |
-          make tools build
-          echo "$PWD/.tools/${{ matrix.arch }}" >> "$GITHUB_PATH"
-      - name: Check release payload and composite Action
-        run: |
-          scripts/package.sh "${{ matrix.arch }}"
-          scripts/test-action.sh
-      - uses: ./
-        env:
-          SCANNER_ARCHIVE_DIR: ${{ github.workspace }}/dist
-        with:
-          history: 'true'
-      - name: Validate scan modes, reports and error handling
-        env:
-          IMAGE: git-security-scanner:v3.0.0
-        shell: bash
-        run: |
-          set -eo pipefail
-          sed '2a trap \x27echo "::error::E2E line $LINENO runner exit $? expected status check actual ${rc:-unset}"\x27 ERR' scripts/e2e.sh > "$RUNNER_TEMP/diagnose.sh"
-          bash "$RUNNER_TEMP/diagnose.sh" || {
-            docker run --rm --user "$(id -u):$(id -g)" --entrypoint python3 "$IMAGE" -c 'import os,tempfile,shutil; print("::warning::",os.getuid(),oct(os.stat("/tmp").st_mode),tempfile.gettempdir(),shutil.which("gitleaks"),os.access("/app/git-audit-script.py",os.R_OK))' || true
-            exit 1
-          }
-      - name: Scan the candidate and create an SBOM
-        run: |
-          trivy image --scanners vuln --severity CRITICAL,HIGH --exit-code 1 git-security-scanner:v3.0.0
-          trivy image --format cyclonedx -o sbom.json git-security-scanner:v3.0.0
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: sbom-${{ matrix.arch }}
-          path: sbom.json
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: payload-${{ matrix.arch }}
-          path: dist/scanner-linux-${{ matrix.arch }}.tar.gz
-          if-no-files-found: error
-          retention-days: 1
-  stage:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/stage-v3.0.0'
-    needs: test
+  publish:
+    if: github.ref == 'refs/heads/release/stage-v3.0.0'
     runs-on: ubuntu-24.04
+    environment: release
     permissions:
-      contents: write
+      contents: read
+      actions: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/cloudon-one/git-security-scanner-public
+      REV: 67251dd8c8afc2cbd06bf3895afbb1a686b8ffa3
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE }}
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          path: packages
-      - name: Check both archives and attach only to the matching draft
+      - name: Verify the release run and both test outcomes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir upload
-          cp scripts/checksums.txt upload/
+          api="repos/$GITHUB_REPOSITORY/actions/runs/51171984358"
+          gh api "$api" | jq -e --arg rev "$REV" '.event=="release" and .head_sha==$rev and .head_branch=="v3.0.0"'
+          gh api "$api/jobs" | jq -e '[.jobs[]|select(.name|startswith("verify / test"))|.conclusion]==["success","success"]'
+          if ! command -v skopeo; then
+            sudo apt-get update -qq
+            sudo apt-get install -y skopeo
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51171984358
+          artifact-ids: 17595733181,17595371602
+      - name: Inspect both candidate archives
+        run: |
+          set -euo pipefail
           for arch in amd64 arm64; do
-            cp "packages/payload-$arch/scanner-linux-$arch.tar.gz" upload/
-            cp "packages/sbom-$arch/sbom.json" "upload/sbom-$arch.json"
+            skopeo inspect --config "docker-archive:image-$arch/candidate.tar" | jq -e --arg arch "$arch" '.architecture==$arch and .os=="linux"'
           done
-          (cd upload && sha256sum --strict -c checksums.txt)
-          gh api "repos/$GITHUB_REPOSITORY/releases/493037166" |
-            jq -e --arg sha "$CANDIDATE" '.draft and .target_commitish==$sha and .tag_name=="v3.0.0"'
-          gh release upload v3.0.0 upload/*
-          gh release download v3.0.0 --dir verified
-          for file in upload/*; do cmp "$file" "verified/${file##*/}"; done
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Transfer the tested images and check their manifest digests
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            skopeo copy --authfile "$HOME/.docker/config.json" --digestfile "$arch.digest" "docker-archive:image-$arch/candidate.tar" "docker://$IMAGE:$REV-$arch" 2>err || {
+              grep -Eo 'denied: [a-zA-Z _]+|unauthorized|unknown blob|[0-9]{3} Forbidden|manifest invalid' err | head | sed 's/^/::error::/' || true
+              exit 1
+            }
+            grep -Eq '^sha256:[a-f0-9]{64}$' "$arch.digest"
+          done
+      - name: Create multi-platform index
+        id: promote
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --tag "$IMAGE:v3.0.0" "$IMAGE@$(cat amd64.digest)" "$IMAGE@$(cat arm64.digest)"
+          docker buildx imagetools inspect "$IMAGE:v3.0.0" --raw > index.json
+          jq -e '[.manifests[].platform.architecture]|sort==["amd64","arm64"]' index.json
+          echo "digest=sha256:$(sha256sum index.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.promote.outputs.digest }}
+          push-to-registry: true
