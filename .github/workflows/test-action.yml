@@ -1,71 +1,21 @@
-name: Complete v3.0.0 image promotion
+name: Verify public v3.0.0 image
 on:
   workflow_dispatch:
 permissions:
   contents: read
+  attestations: read
+  packages: read
 jobs:
-  publish:
-    if: github.ref == 'refs/heads/release/stage-v3.0.0'
+  verify:
     runs-on: ubuntu-24.04
-    environment: release
-    permissions:
-      contents: read
-      actions: read
-      packages: write
-      id-token: write
-      attestations: write
     env:
-      IMAGE: ghcr.io/cloudon-one/git-security-scanner-public
-      REV: 67251dd8c8afc2cbd06bf3895afbb1a686b8ffa3
+      IMAGE: ghcr.io/cloudon-one/git-security-scanner-public@sha256:9f0604545f936f57c5d2d89de1daffb925aeb0f453d82b232015c2ef09e281ad
     steps:
-      - name: Verify the release run and both test outcomes
+      - name: Check that the release tag resolves to the attested index
+        run: |
+          digest=$(docker buildx imagetools inspect ghcr.io/cloudon-one/git-security-scanner-public:v3.0.0 --raw | sha256sum | cut -d' ' -f1)
+          test "sha256:$digest" = "${IMAGE##*@}"
+      - name: Verify the registry attestation
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          api="repos/$GITHUB_REPOSITORY/actions/runs/51171984358"
-          gh api "$api" | jq -e --arg rev "$REV" '.event=="release" and .head_sha==$rev and .head_branch=="v3.0.0"'
-          gh api "$api/jobs" | jq -e '[.jobs[]|select(.name|startswith("verify / test"))|.conclusion]==["success","success"]'
-          if ! command -v skopeo; then
-            sudo apt-get update -qq
-            sudo apt-get install -y skopeo
-          fi
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: 51171984358
-          artifact-ids: 17595733181,17595371602
-      - name: Inspect both candidate archives
-        run: |
-          set -euo pipefail
-          for arch in amd64 arm64; do
-            skopeo inspect --config "docker-archive:image-$arch/candidate.tar" | jq -e --arg arch "$arch" '.architecture==$arch and .os=="linux"'
-          done
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Transfer the tested images and check their manifest digests
-        run: |
-          set -euo pipefail
-          for arch in amd64 arm64; do
-            skopeo copy --authfile "$HOME/.docker/config.json" --digestfile "$arch.digest" "docker-archive:image-$arch/candidate.tar" "docker://$IMAGE:$REV-$arch" 2>err || {
-              grep -Eo 'denied: [a-zA-Z _]+|unauthorized|unknown blob|[0-9]{3} Forbidden|manifest invalid' err | head | sed 's/^/::error::/' || true
-              exit 1
-            }
-            grep -Eq '^sha256:[a-f0-9]{64}$' "$arch.digest"
-          done
-      - name: Create multi-platform index
-        id: promote
-        run: |
-          set -euo pipefail
-          docker buildx imagetools create --tag "$IMAGE:v3.0.0" "$IMAGE@$(cat amd64.digest)" "$IMAGE@$(cat arm64.digest)"
-          docker buildx imagetools inspect "$IMAGE:v3.0.0" --raw > index.json
-          jq -e '[.manifests[].platform.architecture]|sort==["amd64","arm64"]' index.json
-          echo "digest=sha256:$(sha256sum index.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.promote.outputs.digest }}
-          push-to-registry: true
+        run: gh attestation verify "oci://$IMAGE" --repo "$GITHUB_REPOSITORY"
