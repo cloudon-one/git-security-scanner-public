@@ -1,9 +1,12 @@
-name: Stage v3.0.0 draft
+name: Scanner validation
 on:
+  pull_request:
+  push:
+    branches: [main, develop, security-refresh]
   workflow_dispatch:
   workflow_call:
-env:
-  CANDIDATE: 67251dd8c8afc2cbd06bf3895afbb1a686b8ffa3
+  schedule:
+    - cron: '17 4 * * 1'
 permissions:
   contents: read
 jobs:
@@ -21,7 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.CANDIDATE }}
           persist-credentials: false
           fetch-depth: 0
       - run: make test
@@ -45,14 +47,7 @@ jobs:
       - name: Validate scan modes, reports and error handling
         env:
           IMAGE: git-security-scanner:v3.0.0
-        shell: bash
-        run: |
-          set -eo pipefail
-          sed '2a trap \x27echo "::error::E2E line $LINENO runner exit $? expected status check actual ${rc:-unset}"\x27 ERR' scripts/e2e.sh > "$RUNNER_TEMP/diagnose.sh"
-          bash "$RUNNER_TEMP/diagnose.sh" || {
-            docker run --rm --user "$(id -u):$(id -g)" --entrypoint python3 "$IMAGE" -c 'import os,tempfile,shutil; print("::warning::",os.getuid(),oct(os.stat("/tmp").st_mode),tempfile.gettempdir(),shutil.which("gitleaks"),os.access("/app/git-audit-script.py",os.R_OK))' || true
-            exit 1
-          }
+        run: scripts/e2e.sh
       - name: Scan the candidate and create an SBOM
         run: |
           trivy image --scanners vuln --severity CRITICAL,HIGH --exit-code 1 git-security-scanner:v3.0.0
@@ -62,40 +57,13 @@ jobs:
           name: sbom-${{ matrix.arch }}
           path: sbom.json
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Export the tested image for release
+        if: github.event_name == 'release'
+        run: docker save git-security-scanner:v3.0.0 -o candidate.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'release'
         with:
-          name: payload-${{ matrix.arch }}
-          path: dist/scanner-linux-${{ matrix.arch }}.tar.gz
-          if-no-files-found: error
+          name: image-${{ matrix.arch }}
+          path: candidate.tar
           retention-days: 1
-  stage:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/stage-v3.0.0'
-    needs: test
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CANDIDATE }}
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          path: packages
-      - name: Check both archives and attach only to the matching draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          mkdir upload
-          cp scripts/checksums.txt upload/
-          for arch in amd64 arm64; do
-            cp "packages/payload-$arch/scanner-linux-$arch.tar.gz" upload/
-            cp "packages/sbom-$arch/sbom.json" "upload/sbom-$arch.json"
-          done
-          (cd upload && sha256sum --strict -c checksums.txt)
-          gh api "repos/$GITHUB_REPOSITORY/releases/493037166" |
-            jq -e --arg sha "$CANDIDATE" '.draft and .target_commitish==$sha and .tag_name=="v3.0.0"'
-          gh release upload v3.0.0 upload/*
-          gh release download v3.0.0 --dir verified
-          for file in upload/*; do cmp "$file" "verified/${file##*/}"; done
+          if-no-files-found: error
