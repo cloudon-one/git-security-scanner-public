@@ -257,8 +257,13 @@ def main():
     try:
         return scan(args.repo_path.resolve(), TOOLS if args.mode == "all" else (args.mode,),
                     args.reports_dir.resolve(), enforce == "true", args.history and args.mode != "trivy")
-    except (ScanError, OSError, TypeError, ValueError, KeyError) as exc:
-        print(str(exc) if isinstance(exc, ScanError) else "Invalid report or filesystem error",
+    except OSError as exc:
+        # Keep paths, command arguments and report contents out of CI logs.
+        print(f"Scanner filesystem error ({type(exc).__name__}, errno={exc.errno}). "
+              "Check target access, report directory permissions and temporary storage.", file=sys.stderr)
+        return 2
+    except (ScanError, TypeError, ValueError, KeyError) as exc:
+        print(str(exc) if isinstance(exc, ScanError) else "Invalid scan report",
               file=sys.stderr)
         return 2
 

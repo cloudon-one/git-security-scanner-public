@@ -20,10 +20,16 @@ rc=0
 GITLEAKS_CONFIG_PATH="$tmp/absent" FAIL_ON_CRITICAL=false ./run_scans.sh all --repo-path "$tmp/clean" --reports-dir "$tmp/error" || rc=$?
 test "$rc" = 2
 if [[ -n ${IMAGE:-} ]]; then
+  docker run --rm --user "$(id -u):$(id -g)" --entrypoint python3 "$IMAGE" -I -c '
+import os, tempfile
+assert os.stat("/tmp").st_mode & 0o7777 == 0o1777
+with tempfile.TemporaryDirectory(dir="/tmp"):
+    pass
+'
   mkdir "$tmp/container"
   rc=0
   docker run --rm --user "$(id -u):$(id -g)" -v "$tmp/positive:/scan:ro" -v "$tmp/container:/reports" "$IMAGE" gitleaks || rc=$?
-  test "$rc" = 1
+  test "$rc" = 1 || { echo "::error::Container expected a blocking finding, got exit $rc"; exit 1; }
   jq -e 'any(.findings[]; .file=="Test.java")' "$tmp/container/json/final-security-report.json"
   rc=0
   docker run --rm "$IMAGE" all || rc=$?
