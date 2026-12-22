@@ -1,258 +1,62 @@
-# Git Security Scanner - GitHub Action
+# Git Security Scanner
 
-[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Git%20Security%20Scanner-blue?logo=github)](https://github.com/marketplace/actions/git-security-scanner)
-[![Release](https://img.shields.io/github/v/release/cloudon-one/git-security-scanner-public)](https://github.com/cloudon-one/git-security-scanner-public/releases/tag/2.3)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Docker](https://img.shields.io/badge/Docker-ghcr.io-blue?logo=docker)](https://github.com/cloudon-one/git-security-scanner-public/pkgs/container/git-security-scanner)
+Scan a Linux checkout for secrets with Gitleaks and for vulnerable dependencies and infrastructure misconfigurations with Trivy. Version 3 supports AMD64 and ARM64. The Action runs checksum-verified native tools and requires only read access to the repository.
 
-**Comprehensive security scanning for GitHub repositories** - Detect secrets, vulnerabilities, and misconfigurations in your CI/CD pipeline.
-
-## Features
-
-- **Secret Detection** - Find API keys, passwords, and tokens using Gitleaks
-- **Vulnerability Scanning** - Identify CVEs and security issues with Trivy
-- **OSV Scanning** - Detect known vulnerabilities in open-source dependencies
-- **Misconfiguration Detection** - Catch IaC and Kubernetes security problems
-- **Multiple Report Formats** - JSON, HTML, and SARIF for GitHub Security tab
-- **PR Integration** - Automatic security comments on pull requests
-- **Quality Gates** - Fail builds on critical security issues
-- **Multi-Architecture** - Supports both AMD64 and ARM64 runners
-
-## Quick Start
-
-Add to your workflow (`.github/workflows/security.yml`):
+## GitHub Actions
 
 ```yaml
-name: Security Scan
+name: Security
 on: [push, pull_request]
-
 permissions:
   contents: read
-  security-events: write
-  pull-requests: write
-  packages: read
-
 jobs:
-  security:
-    runs-on: ubuntu-latest
+  scan:
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
-
-      - name: Run Security Scan
-        uses: cloudon-one/git-security-scanner-public@2.3
+          persist-credentials: false
+      - uses: cloudon-one/git-security-scanner-public@v3.0.0
+        id: security
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          fail_on_critical: true
-          scan_type: all
-          create_pr_comment: true
-
-      - name: Upload scan artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: security-scan-results-${{ github.run_number }}
-          path: /tmp/security-scan-results/
-          retention-days: 30
+          history: 'true'
 ```
 
-## Configuration
+Pin the Action to the reviewed release commit for production. The scanner downloads release assets over HTTPS and Trivy refreshes vulnerability data and checks from its configured registries. Linux runners need Git, Bash, Python 3.10+, curl, tar, jq and GNU coreutils.
 
-### Inputs
+| Input | Default | Behavior |
+|---|---|---|
+| scan_type | all | all, gitleaks or trivy |
+| repository_path | . | Existing directory within the checkout |
+| history | false | Add Git history to the Gitleaks working-tree scan. Requires a non-shallow repository root. Trivy always scans the snapshot. |
+| fail_on_critical | true | Fail on secrets or Critical findings. Setting false still fails on operational errors. |
 
-| Input | Required | Default | Description |
-|-------|----------|---------|-------------|
-| `github_token` | No | `${{ github.token }}` | GitHub token for API access |
-| `fail_on_critical` | No | `true` | Fail build if critical issues found |
-| `scan_type` | No | `all` | Scan type: `all`, `gitleaks`, or `trivy` |
-| `repository_path` | No | `.` | Path to repository to scan |
-| `upload_sarif` | No | `true` | Upload SARIF to GitHub Security tab |
-| `create_pr_comment` | No | `true` | Create PR comments with results |
-| `scanner_version` | No | `main` | Docker image tag to use |
+Outputs include risk_level, critical_count, high_count, medium_count, low_count, unknown_count, secrets_found, vulnerabilities_found, misconfigurations_found and reports_dir. Critical counts include secrets. Multiple observations of a secret at the same file, line and rule count once. History covers fetched refs. Dependency coverage depends on the manifests and lockfiles Trivy recognizes.
 
-### Outputs
+## Local development
 
-| Output | Description |
-|--------|-------------|
-| `risk_level` | Overall risk: `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO` |
-| `critical_count` | Number of critical issues |
-| `high_count` | Number of high severity issues |
-| `medium_count` | Number of medium severity issues |
-| `low_count` | Number of low severity issues |
-| `secrets_found` | Number of secrets detected |
-| `vulnerabilities_found` | Number of vulnerabilities found |
-| `misconfigurations_found` | Number of misconfigurations detected |
-| `report_url` | Link to detailed security report |
-
-## Usage Examples
-
-### Basic Security Check
-
-```yaml
-- uses: cloudon-one/git-security-scanner-public@2.3
-  with:
-    fail_on_critical: true
-    create_pr_comment: true
-```
-
-### Advanced Configuration with Result Processing
-
-```yaml
-- uses: cloudon-one/git-security-scanner-public@2.3
-  id: security
-  with:
-    scan_type: all
-    fail_on_critical: false
-    repository_path: ./src
-
-- name: Process Results
-  if: always()
-  run: |
-    echo "Risk Level: ${{ steps.security.outputs.risk_level }}"
-    echo "Secrets: ${{ steps.security.outputs.secrets_found }}"
-    echo "Vulnerabilities: ${{ steps.security.outputs.vulnerabilities_found }}"
-    echo "Misconfigurations: ${{ steps.security.outputs.misconfigurations_found }}"
-```
-
-### Scheduled Weekly Security Audit
-
-```yaml
-name: Weekly Security Audit
-on:
-  schedule:
-    - cron: '0 2 * * 1'  # Mondays at 2 AM
-  workflow_dispatch:
-
-permissions:
-  contents: read
-  security-events: write
-  packages: read
-
-jobs:
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: cloudon-one/git-security-scanner-public@2.3
-        with:
-          fail_on_critical: false
-```
-
-### Gitleaks-Only Scan (Secrets Detection)
-
-```yaml
-- uses: cloudon-one/git-security-scanner-public@2.3
-  with:
-    scan_type: gitleaks
-    fail_on_critical: true
-```
-
-### Trivy-Only Scan (Vulnerabilities and Misconfigurations)
-
-```yaml
-- uses: cloudon-one/git-security-scanner-public@2.3
-  with:
-    scan_type: trivy
-    fail_on_critical: false
-```
-
-## Building from Source
-
-### Prerequisites
-
-- Docker with BuildKit support
-- GitHub Token (for GHCR access)
-
-### Build Docker Image
+Use Linux with Go 1.27.5, Python 3.10+, Git, jq, curl, GNU tar and Docker. Run from this checkout.
 
 ```bash
-docker build --platform linux/amd64 -t git-security-scanner .
+make test
+make tools
+export PATH="$PWD/.tools/$(go env GOARCH):$PATH"
+./run_scans.sh all --repo-path "$PWD" --reports-dir "$(mktemp -d)" --history
+make build
+make scan
 ```
 
-### Run Local Scan
+For a published release, use `scripts/install-tools.sh /path/to/empty/bin` instead of building tools. Add the destination to PATH. Each run needs a fresh output directory outside the target. For a container, mount the checkout at /scan read-only and an empty directory writable by the container user at /reports. The image defaults to UID 1000. Rootless Docker uses a different UID mapping. To avoid a writable host bind, use a named container and copy /reports out with docker cp after it exits.
 
-```bash
-# Scan current directory
-docker run --rm \
-  -v $(pwd):/scan_target:ro \
-  -v $(pwd)/reports:/reports \
-  git-security-scanner all
+For a separate GitHub repository, authenticate GitHub CLI with read-only access. Run `scripts/scan-github.py OWNER/REPO --reports-dir NEW_PATH`. Pass just OWNER to scan accessible repositories for a user or organization. The default limit is 50. Exceeding it fails the operation. Set --limit explicitly when appropriate. The coordinator uses full clones, checks the origin and revision, excludes nested submodules and writes repositories.json after all selected scans finish.
 
-# Scan with specific scan type
-docker run --rm \
-  -v $(pwd):/scan_target:ro \
-  -v $(pwd)/reports:/reports \
-  git-security-scanner gitleaks
-```
+## Results and migration from 2.x
 
-## Architecture
+- Exit 0 means the policy passed, 1 means completed with blocking findings, and 2 means incomplete or invalid. Treat every other nonzero status as an operational failure.
+- Read schema 3 at json/final-security-report.json. Inspect decision, executive_summary.severity_counts, metadata and findings. The HTML report is in html/ and each completed scanner produces a SARIF file at the report root.
+- Exported findings omit secret values and raw snippets. File names and package metadata may still be sensitive. No automatic artifact uploads, PR comments or SARIF posting occur. Restrict any downstream uploads and use short retention.
+- Remove github_token, scanner_version, upload_sarif and create_pr_comment inputs. Use reports_dir instead of report_url. Update /scan_target mounts to /scan. Replace the former Python --action commands and environment-driven remote selection with the explicit coordinator. The old Slack integration and standalone OSV and Helm executables are retired.
+- Set FAIL_ON_CRITICAL=false only for advisory runs. Trivy registry overrides TRIVY_DB_REPOSITORY and TRIVY_CHECKS_BUNDLE_REPOSITORY are supported. Only use trusted registries.
 
-```
-git-security-scanner-public/
-├── action.yml              # GitHub Action composite definition
-├── Dockerfile              # Multi-stage container build (Alpine 3.23)
-├── git-audit-script.py     # Main Python orchestration script
-├── run_scans.sh            # Shell entrypoint wrapper
-├── gitleaks.toml           # Secret detection rules configuration
-├── Makefile                # Build automation
-└── .github/workflows/
-    ├── build-scanner-image.yml      # Docker image CI/CD
-    └── repository-security-scan.yml # Self-scan workflow
-```
-
-## Security Tools (2.3)
-
-| Tool | Version | Purpose |
-|------|---------|---------|
-| [Gitleaks](https://github.com/gitleaks/gitleaks) | v8.30.1 | Secret detection in git history and code |
-| [Trivy](https://github.com/aquasecurity/trivy) | v0.69.3 | Vulnerability and misconfiguration scanning |
-| [OSV-Scanner](https://github.com/google/osv-scanner) | v2.2.1 | Open-source dependency vulnerability detection |
-| [Helm](https://helm.sh/) | v3.20.1 | Kubernetes manifest template rendering |
-
-**Base Image**: Alpine Linux 3.23 with Python 3.12
-
-## Changelog
-
-### 2.3 (2026-04-08)
-
-- Updated Gitleaks v8.28.0 → v8.30.1
-- Updated Trivy v0.65.0 → v0.69.3
-- Added OSV-Scanner v2.2.1 for dependency vulnerability detection
-- Updated Helm v3.18.6 → v3.20.1
-- Updated Alpine Linux 3.19 → 3.23
-- Added SHA256 checksum verification for all security tool downloads (AMD64 + ARM64)
-- Fixed JSON report metric extraction paths
-- Removed debug print statements from production code
-- Improved Docker image pull reliability for cross-repo GHCR access
-- Multi-architecture support (AMD64 and ARM64)
-
-### v2 (2025-11-22)
-
-- Added multi-architecture Docker builds
-- Added Makefile and Dockerfile checksum verification
-- Added unit tests
-- Refactored main Python script
-
-### v1.1.1 (2025-08-27)
-
-- Initial public release with Gitleaks and Trivy integration
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
-
-## Support
-
-- **Issues**: [Report bugs](https://github.com/cloudon-one/git-security-scanner-public/issues)
-- **Discussions**: [Ask questions](https://github.com/cloudon-one/git-security-scanner-public/discussions)
-
-## License
-
-MIT License - see [LICENSE](LICENSE) file.
-
----
-
-Made by [CloudOn One](https://github.com/cloudon-one)
+See [security policy](SECURITY.md), [release procedures](.github/workflows/README.md) and [contributing](CONTRIBUTING.md).

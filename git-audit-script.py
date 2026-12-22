@@ -174,8 +174,10 @@ def sarif(tool, findings):
 
 
 def scan(root, tools, output, enforce, history):
-    if not root.is_dir() or not any(p.name != ".git" for p in root.iterdir()):
+    if not root.is_dir() or not any(p.name != ".git" and not p.is_symlink() for p in root.iterdir()):
         raise ScanError("Missing or empty scan target")
+    if history and not (root / ".git").exists():
+        raise ScanError("Full history requires a Git checkout root")
     if output == root or output.is_relative_to(root):
         raise ScanError("Reports must be outside the scan target")
     output.mkdir(parents=True, exist_ok=True)
@@ -194,8 +196,6 @@ def scan(root, tools, output, enforce, history):
                 run(args, work)
                 data[tool] = load_result(tool, path)
                 if history:
-                    if not (root / ".git").exists():
-                        raise ScanError("Full history requires a Git checkout root")
                     git = ["git", "-C", str(root)]
                     if run(git + ["rev-parse", "--is-shallow-repository"], root) != "false":
                         raise ScanError("Full history requires fetch-depth 0")
@@ -210,6 +210,17 @@ def scan(root, tools, output, enforce, history):
                      "--ignorefile", os.devnull, str(root)], work)
                 data[tool] = load_result(tool, path)
     findings = normalize(data, root)
+    # A working-tree secret can also be present in HEAD. Count its location once.
+    seen = set()
+    unique = []
+    for finding in findings:
+        if finding["kind"] == "secret":
+            location = (finding["rule"], finding["file"], finding["line"])
+            if location in seen:
+                continue
+            seen.add(location)
+        unique.append(finding)
+    findings = unique
     kinds = collections.Counter(item["kind"] for item in findings)
     summary = {"gitleaks": {"findings_count": kinds["secret"]},
                "trivy-fs": {"vulnerabilities_count": kinds["vulnerability"],
@@ -234,6 +245,7 @@ def scan(root, tools, output, enforce, history):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--version", action="version", version="%(prog)s 3.0.0")
     parser.add_argument("mode", choices=("all", *TOOLS), nargs="?", default="all")
     parser.add_argument("--repo-path", type=Path, default=os.getenv("REPO_PATH", "/scan"))
     parser.add_argument("--reports-dir", type=Path, default=os.getenv("REPORTS_DIR", "/reports"))

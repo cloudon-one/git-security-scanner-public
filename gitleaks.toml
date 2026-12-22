@@ -320,3 +320,7 @@ useDefault = true
 [[allowlists]]
 description = "AWS documentation access key"
 regexes = ['''^AKIAIOSFODNN7EXAMPLE$''']
+
+[[allowlists]]
+description = "Exact historical unit test marker"
+regexes = ['''^never-export-this-marker$''']

@@ -4,6 +4,9 @@ on:
   push:
     branches: [main, develop, security-refresh]
   workflow_dispatch:
+  workflow_call:
+  schedule:
+    - cron: '17 4 * * 1'
 permissions:
   contents: read
 jobs:
@@ -32,6 +35,15 @@ jobs:
         run: |
           make tools build
           echo "$PWD/.tools/${{ matrix.arch }}" >> "$GITHUB_PATH"
+      - name: Check release payload and composite Action
+        run: |
+          scripts/package.sh "${{ matrix.arch }}"
+          scripts/test-action.sh
+      - uses: ./
+        env:
+          SCANNER_ARCHIVE_DIR: ${{ github.workspace }}/dist
+        with:
+          history: 'true'
       - name: Validate scan modes, reports and error handling
         env:
           IMAGE: git-security-scanner:v3.0.0
@@ -44,4 +56,14 @@ jobs:
         with:
           name: sbom-${{ matrix.arch }}
           path: sbom.json
+          if-no-files-found: error
+      - name: Export the tested image for release
+        if: github.event_name == 'release'
+        run: docker save git-security-scanner:v3.0.0 -o candidate.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'release'
+        with:
+          name: image-${{ matrix.arch }}
+          path: candidate.tar
+          retention-days: 1
           if-no-files-found: error

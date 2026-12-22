@@ -1,0 +1,53 @@
+name: Promote validated images
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.release.tag_name == 'v3.0.0' && !github.event.release.prerelease
+    uses: ./.github/workflows/test-action.yml
+  publish:
+    needs: verify
+    environment: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/cloudon-one/git-security-scanner-public
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: image-*
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push only tested images
+        id: promote
+        shell: bash
+        run: |
+          set -euo pipefail
+          refs=()
+          for arch in amd64 arm64; do
+            docker load -i "image-$arch/candidate.tar"
+            local_image=git-security-scanner:v3.0.0
+            test "$(docker inspect --format '{{.Architecture}}' "$local_image")" = "$arch"
+            ref="$IMAGE:$GITHUB_SHA-$arch"
+            docker tag "$local_image" "$ref"
+            docker push "$ref"
+            refs+=("$ref")
+          done
+          docker buildx imagetools create --tag "$IMAGE:$GITHUB_REF_NAME" "${refs[@]}"
+          digest=sha256:$(docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME" --raw | sha256sum | cut -d" " -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.promote.outputs.digest }}
+          push-to-registry: true

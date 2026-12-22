@@ -14,7 +14,7 @@ source_archive() {
 }
 source_archive gitleaks/gitleaks v8.30.1 e90fb266d75837e75894c778bf594ab8e2787f12dce5a62651f21b893eaf9abb
 source_archive aquasecurity/trivy v0.77.0 88eea432e845c9737c1954e2169c28bf70a3d30743d3c99e4d7b13677b37612f
-(cd gitleaks-8.30.1 && go get github.com/klauspost/compress@v1.20.3 golang.org/x/crypto@v0.59.0 golang.org/x/text@v0.44.0)
+(cd gitleaks-8.30.1 && go get github.com/klauspost/compress@v1.20.3 golang.org/x/crypto@v0.59.0 golang.org/x/text@v0.44.0 github.com/nwaples/rardecode/v2@v2.2.0 github.com/ulikunitz/xz@v0.5.15 github.com/mholt/archives@v0.1.5)
 (cd trivy-0.77.0 && go get golang.org/x/net@v0.64.0)
 for arch in "${@:-$(go env GOARCH)}"; do
   case "$arch" in amd64|arm64) ;; *) exit 2 ;; esac

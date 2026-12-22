@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import secrets
 import unittest
 from unittest.mock import patch
 
@@ -21,7 +22,7 @@ class Policy(unittest.TestCase):
         self.root.mkdir()
         (self.root / "file").touch()
         self.out = self.work / "out"
-        self.secret = "never-export-this-marker"
+        self.secret = secrets.token_hex(16)
         self.data = {"gitleaks": [], "trivy": {
             "SchemaVersion": 2, "ArtifactName": "target", "Results": []}}
         self.runner = patch.object(scanner, "run", side_effect=self.fake)
