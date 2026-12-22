@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   workflow_call:
 env:
-  CANDIDATE: bb562a105f79a022517d6b7aa04dd42999f268a9
+  CANDIDATE: 67251dd8c8afc2cbd06bf3895afbb1a686b8ffa3
 permissions:
   contents: read
 jobs:
