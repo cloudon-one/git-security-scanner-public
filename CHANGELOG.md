@@ -5,6 +5,17 @@ All notable changes to Git Security Scanner will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Git Security Scanner v3.0.0
+
+- Fail incomplete scans and calculate risk from actual severities across all modes.
+- Verify scan targets, use private report directories and generate sanitized JSON, HTML and SARIF.
+- Build Gitleaks 8.30.1 and Trivy 0.77.0 with Go 1.27.5 and patched dependencies for Linux AMD64 and ARM64.
+- Validate both platforms before image promotion and produce SBOMs and build provenance.
+
+### Breaking changes
+
+Update callers to use /scan and an empty /reports directory. The Action now uses verified native release binaries, accepts scan_type, repository_path, history and fail_on_critical, and exposes reports_dir. Migrate report consumers to schema 3. Full Git history is opt-in. Use scripts/scan-github.py for authenticated remote scans. See README.md for the removed inputs and integrations.
+
 ## [2.0.0] - 2025-11-22
 
 ### 🔒 Security Improvements

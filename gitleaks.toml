@@ -1,8 +1,11 @@
 title = "GCP, Terraform, Helm, K8s, and Bash Security Scanner Configuration"
 
+[extend]
+useDefault = true
+
 # Generic credential patterns that apply across all file types
 [[rules]]
-    id = "generic-api-key"
+    id = "project-generic-api-key"
     description = "Generic API Key y"
     regex = '''(?i)(?:api[_-]?key|apikey|api[_-]?token|x[_-]?api[_-]?key)\s*[=:]\s*['"]([a-zA-Z0-9_\-=]{24,64})['"]'''
     secretGroup = 1
@@ -287,7 +290,7 @@ title = "GCP, Terraform, Helm, K8s, and Bash Security Scanner Configuration"
 
 # AWS secrets
 [[rules]]
-    id = "aws-access-key"
+    id = "project-aws-access-key"
     description = "AWS Access Key"
     regex = '''AKIA[0-9A-Z]{16}'''
     tags = ["aws", "key"]
@@ -301,94 +304,23 @@ title = "GCP, Terraform, Helm, K8s, and Bash Security Scanner Configuration"
 
 # GitHub tokens
 [[rules]]
-    id = "github-token"
+    id = "project-github-token"
     description = "GitHub Token"
     regex = '''ghp_[A-Za-z0-9]{36}'''
     tags = ["github", "token"]
 
 # Slack tokens
 [[rules]]
-    id = "slack-token"
+    id = "project-slack-token"
     description = "Slack Token"
     regex = '''xox[baprs]-[A-Za-z0-9-]{10,}'''
     tags = ["slack", "token"]
 
-# Global allowlist 
-[allowlist]
-    description = "Global allowlist for common false positives"
-    paths = [
-        '''(.*?)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)''', # Lockfiles
-        '''(.*?)(go\.sum)''',                                    
-        '''(.*?)(node_modules/.*)''',                            
-        '''(.*?)(\.git/.*)''',                                   
-        '''(.*?)README\.md''',                                   
-        '''(.*?)\.example\..*''',                                
-        '''(.*?)\.sample\.*''',                                 
-        '''(.*?)\.template\.*''',                               
-        '''(.*?)test.*''',                                       
-        '''(.*?)spec.*''',                                       
-        '''(.*?)\.test\..*''',                                   
-        '''(.*?)\.spec\..*''',                                   
-        '''(.*?)\.java'''                                        
-    ]
-    regexes = [
-        '''example''',
-        '''sample''',
-        '''test''',
-        '''fake''',
-        '''dummy''',
-        '''placeholder''',
-        '''template''',
-        '''# noqa''',                     
-        '''# nosec''',                    
-        '''# pragma: allowlist secret''',
-        '''# gitleaks:allow''',
-        '''your_.*''',                    
-        '''YOUR_.*''',                   
-        '''<.*>''',                       
-        '''\$\{[^}]+\}''',             
-        '''\$[A-Z_]+''',                  
-        '''logger\.''',                   
-        '''print\(''',
-        '''echo\s+''',
-        '''log\.''',
-        '''console\.''',
-        '''esc\(''',                      
-        '''escape\(''',
-        '''name:\s*action-registry''',    
-        '''postgresql\.credentials''',
-        '''\.acid\.zalan\.do''',
-        '''secretEnvVariables:''',
-        '''MY_DB_PASSWORD:''',
-        '''action-registry\.postgresql''',
-        '''getAvatarUploadToken''',       
-        '''organizationTokenService''',
-        '''createTwoFaType''',
-        '''tokenService''',
-        '''getPermissions''',
-        '''twoFaTokenService''',
-        '''passwordTokenService''',
-        '''getSessionId''',
-        '''authorizationTokenService''',
-        '''apiKeysTokenService''',
-        '''mobileApiKeysTokenService''',
-        '''clientCredentialsTokenService''',
-        '''clientSecret''',               
-        '''authorize\(''',
-        '''userTokenRedisTemplate''',
-        '''getUserMobileApiKeys''',
-        '''getEntityTokens''',
-        '''generate\(''',
-        '''generateToken''',
-        '''createToken''',
-        '''hasPermissions''',
-        '''validateTwoFa''',
-        '''validateActionLimits''',
-        '''hasTwoFaPermissions''',
-        '''isTwoFaRequired''',
-        '''entityMappedTokens''',
-        '''mappedTokens''',
-        '''auth-health-check''',
-        '''API_KEY_GET_TOKEN''',
-        '''qwertyuiopasdfghjklz'''       
-    ]
+# The published AWS documentation identifier in the historical workflow guide.
+[[allowlists]]
+description = "AWS documentation access key"
+regexes = ['''^AKIAIOSFODNN7EXAMPLE$''']
+
+[[allowlists]]
+description = "Exact historical unit test marker"
+regexes = ['''^never-export-this-marker$''']

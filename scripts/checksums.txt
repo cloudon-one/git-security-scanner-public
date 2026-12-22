@@ -1,0 +1,2 @@
+365ee8b50baf4b33d46b7b0ae20a0ca0b6e326efd67e1de00c8b6d9ce2724ddb  scanner-linux-amd64.tar.gz
+10dbabf7c09afabe397ed2f14aed437de081e232811ce8e87eabe977e9ef1c92  scanner-linux-arm64.tar.gz

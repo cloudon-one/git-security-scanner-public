@@ -68,3 +68,6 @@ out/
 .claude/settings.local.json
 MARKETPLACE_PUBLISHING.md
 __pycache__
+
+.tools/
+reports/

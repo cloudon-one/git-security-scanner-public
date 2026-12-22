@@ -1,0 +1,18 @@
+name: Monitor released scanner
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 5 * * 2'
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./
+        with:
+          history: 'true'

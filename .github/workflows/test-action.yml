@@ -1,99 +1,69 @@
-name: Test GitHub Action
-
+name: Scanner validation
 on:
-  push:
-    branches: [main, develop]
-    paths:
-      - 'action.yml'
-      - '.github/workflows/test-action.yml'
   pull_request:
-    paths:
-      - 'action.yml'
+  push:
+    branches: [main, develop, security-refresh]
   workflow_dispatch:
-
+  workflow_call:
+  schedule:
+    - cron: '17 4 * * 1'
+permissions:
+  contents: read
 jobs:
-  test-action:
-    name: Test Security Scanner Action
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      security-events: write
-      pull-requests: write
-      packages: read
-    
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      
-      - name: Test security scanner action
-        id: scan
-        uses: ./  # Uses the action.yml in the repository root
-        with:
-          fail_on_critical: false  # Don't fail for testing
-          scan_type: all
-          create_pr_comment: false  # Disable for testing
-          upload_sarif: false  # Handle separately
-      
-      - name: Display scan results
-        if: always()
-        run: |
-          echo "## Test Results"
-          echo "Risk Level: ${{ steps.scan.outputs.risk_level }}"
-          echo "Critical Issues: ${{ steps.scan.outputs.critical_count }}"
-          echo "High Issues: ${{ steps.scan.outputs.high_count }}"
-          echo "Medium Issues: ${{ steps.scan.outputs.medium_count }}"
-          echo "Low Issues: ${{ steps.scan.outputs.low_count }}"
-          echo "Secrets Found: ${{ steps.scan.outputs.secrets_found }}"
-          echo "Vulnerabilities: ${{ steps.scan.outputs.vulnerabilities_found }}"
-          echo "Misconfigurations: ${{ steps.scan.outputs.misconfigurations_found }}"
-          echo "Report URL: ${{ steps.scan.outputs.report_url }}"
-      
-      - name: Validate outputs
-        if: always()
-        run: |
-          # Check that outputs are set
-          RISK_LEVEL="${{ steps.scan.outputs.risk_level }}"
-          if [[ -z "$RISK_LEVEL" ]] || [[ "$RISK_LEVEL" == "" ]]; then
-            echo "::warning::Risk level output not set, but this may be expected if no report was generated"
-          else
-            echo "✅ Risk level output: $RISK_LEVEL"
-          fi
-          
-          # Check other outputs
-          echo "Critical count: ${{ steps.scan.outputs.critical_count }}"
-          echo "Secrets found: ${{ steps.scan.outputs.secrets_found }}"
-          
-          echo "✅ Output validation complete"
-      
-      - name: Upload test artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-scan-results-${{ github.run_number }}
-          path: /tmp/security-scan-results/
-          retention-days: 7
-
-  test-action-variations:
-    name: Test Action Variations
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
+  test:
     strategy:
+      fail-fast: false
       matrix:
-        scan_type: [all, gitleaks, trivy]
-        fail_on_critical: [true, false]
-    
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Test with scan_type=${{ matrix.scan_type }}, fail_on_critical=${{ matrix.fail_on_critical }}
-        uses: ./
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          scan_type: ${{ matrix.scan_type }}
-          fail_on_critical: ${{ matrix.fail_on_critical }}
-          create_pr_comment: false  # Avoid multiple comments in PRs
-          upload_sarif: false  # Avoid multiple uploads
-        continue-on-error: true  # Don't fail the matrix job
+          persist-credentials: false
+          fetch-depth: 0
+      - run: make test
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Build patched tools and container
+        run: |
+          make tools build
+          echo "$PWD/.tools/${{ matrix.arch }}" >> "$GITHUB_PATH"
+      - name: Check release payload and composite Action
+        run: |
+          scripts/package.sh "${{ matrix.arch }}"
+          scripts/test-action.sh
+      - uses: ./
+        env:
+          SCANNER_ARCHIVE_DIR: ${{ github.workspace }}/dist
+        with:
+          history: 'true'
+      - name: Validate scan modes, reports and error handling
+        env:
+          IMAGE: git-security-scanner:v3.0.0
+        run: scripts/e2e.sh
+      - name: Scan the candidate and create an SBOM
+        run: |
+          trivy image --scanners vuln --severity CRITICAL,HIGH --exit-code 1 git-security-scanner:v3.0.0
+          trivy image --format cyclonedx -o sbom.json git-security-scanner:v3.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sbom-${{ matrix.arch }}
+          path: sbom.json
+          if-no-files-found: error
+      - name: Export the tested image for release
+        if: github.event_name == 'release'
+        run: docker save git-security-scanner:v3.0.0 -o candidate.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'release'
+        with:
+          name: image-${{ matrix.arch }}
+          path: candidate.tar
+          retention-days: 1
+          if-no-files-found: error
