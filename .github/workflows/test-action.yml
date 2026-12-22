@@ -45,7 +45,14 @@ jobs:
       - name: Validate scan modes, reports and error handling
         env:
           IMAGE: git-security-scanner:v3.0.0
-        run: scripts/e2e.sh
+        shell: bash
+        run: |
+          set -eo pipefail
+          sed '2a trap \x27echo "::error::E2E line $LINENO runner exit $? expected status check actual ${rc:-unset}"\x27 ERR' scripts/e2e.sh > "$RUNNER_TEMP/diagnose.sh"
+          bash "$RUNNER_TEMP/diagnose.sh" || {
+            docker run --rm --user "$(id -u):$(id -g)" --entrypoint python3 "$IMAGE" -c 'import os,tempfile,shutil; print("::warning::",os.getuid(),oct(os.stat("/tmp").st_mode),tempfile.gettempdir(),shutil.which("gitleaks"),os.access("/app/git-audit-script.py",os.R_OK))' || true
+            exit 1
+          }
       - name: Scan the candidate and create an SBOM
         run: |
           trivy image --scanners vuln --severity CRITICAL,HIGH --exit-code 1 git-security-scanner:v3.0.0
