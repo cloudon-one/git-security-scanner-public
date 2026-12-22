@@ -1,0 +1,5 @@
+*
+!git-audit-script.py
+!gitleaks.toml
+!run_scans.sh
+!.tools
